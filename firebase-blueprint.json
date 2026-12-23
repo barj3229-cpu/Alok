@@ -1,0 +1,131 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Private user profile and vault quota metadata",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Firebase Auth UID" },
+        "displayName": { "type": "string", "description": "Display name" },
+        "email": { "type": "string", "description": "User email" },
+        "emailVerified": { "type": "boolean", "description": "Whether email is verified" },
+        "cloudUsedBytes": { "type": "integer", "description": "Total encrypted cloud bytes stored" },
+        "photoCount": { "type": "integer", "description": "Total photo count" },
+        "videoCount": { "type": "integer", "description": "Total video count" },
+        "fileCount": { "type": "integer", "description": "Total document/file count" },
+        "recoveryConfigured": { "type": "boolean", "description": "Whether wrapped recovery key exists" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp" }
+      },
+      "required": ["userId", "displayName", "createdAt"]
+    },
+    "VaultFolder": {
+      "title": "VaultFolder",
+      "description": "Encrypted vault folder metadata",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "name": { "type": "string" },
+        "category": { "type": "string", "enum": ["ALL", "PHOTO", "VIDEO", "DOCUMENT"] },
+        "colorHex": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "name", "category", "createdAt"]
+    },
+    "VaultFile": {
+      "title": "VaultFile",
+      "description": "Encrypted vault file metadata (ciphertext stored separately)",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "name": { "type": "string" },
+        "mediaType": { "type": "string", "enum": ["PHOTO", "VIDEO", "DOCUMENT"] },
+        "mimeType": { "type": "string" },
+        "sizeBytes": { "type": "integer" },
+        "durationMs": { "type": "integer" },
+        "folderId": { "type": "string" },
+        "sha256Hex": { "type": "string" },
+        "encryptedDekBase64": { "type": "string" },
+        "chunkCount": { "type": "integer" },
+        "storageBackend": { "type": "string", "enum": ["LOCAL_ONLY", "FIRESTORE_CHUNKS", "CLOUD_STORAGE"] },
+        "cloudStoragePath": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "name", "mediaType", "mimeType", "sizeBytes", "sha256Hex", "createdAt"]
+    },
+    "VaultBackup": {
+      "title": "VaultBackup",
+      "description": "Manifest record for an encrypted cloud backup snapshot",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "label": { "type": "string" },
+        "fileIds": { "type": "array" },
+        "totalBytes": { "type": "integer" },
+        "itemCount": { "type": "integer" },
+        "status": { "type": "string", "enum": ["COMPLETED", "PARTIAL", "FAILED"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "label", "totalBytes", "itemCount", "status", "createdAt"]
+    },
+    "VaultChunk": {
+      "title": "VaultChunk",
+      "description": "Base64-encoded AES-256-GCM encrypted file chunk for end-to-end cloud backup",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "fileId": { "type": "string" },
+        "chunkIndex": { "type": "integer" },
+        "totalChunks": { "type": "integer" },
+        "ciphertextBase64": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "fileId", "chunkIndex", "totalChunks", "ciphertextBase64", "createdAt"]
+    },
+    "UserRecovery": {
+      "title": "UserRecovery",
+      "description": "User-controlled PBKDF2-wrapped vault master key for cross-device recovery",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "wrappedMasterKeyBase64": { "type": "string" },
+        "saltBase64": { "type": "string" },
+        "ivBase64": { "type": "string" },
+        "iterations": { "type": "integer" },
+        "kdfAlgorithm": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "wrappedMasterKeyBase64", "saltBase64", "ivBase64", "iterations", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}/profile/{profileId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Authenticated user's private profile and vault statistics"
+    },
+    "/users/{userId}/folders/{folderId}": {
+      "schema": { "$ref": "#/entities/VaultFolder" },
+      "description": "User's private vault folders"
+    },
+    "/users/{userId}/files/{fileId}": {
+      "schema": { "$ref": "#/entities/VaultFile" },
+      "description": "User's encrypted file metadata records"
+    },
+    "/users/{userId}/backups/{backupId}": {
+      "schema": { "$ref": "#/entities/VaultBackup" },
+      "description": "User's encrypted cloud backup manifests"
+    },
+    "/users/{userId}/vault_chunks/{chunkId}": {
+      "schema": { "$ref": "#/entities/VaultChunk" },
+      "description": "AES-256-GCM ciphertext chunks uploaded for end-to-end backup"
+    },
+    "/users/{userId}/recovery/{docId}": {
+      "schema": { "$ref": "#/entities/UserRecovery" },
+      "description": "Wrapped master key metadata protected by user recovery key"
+    }
+  }
+}

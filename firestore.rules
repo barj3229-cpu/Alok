@@ -1,0 +1,226 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Global Zero-Trust Helpers ---
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidTimestamp(ts) {
+      return ts is timestamp && ts <= request.time;
+    }
+
+    function isOptionalString(data, field, maxLen) {
+      return !(field in data) || (data[field] is string && data[field].size() <= maxLen);
+    }
+
+    function isOptionalInt(data, field, minVal, maxVal) {
+      return !(field in data) || (data[field] is int && data[field] >= minVal && data[field] <= maxVal);
+    }
+
+    function isOptionalBool(data, field) {
+      return !(field in data) || data[field] is bool;
+    }
+
+    // --- Entity Validation Blueprints ---
+    function isValidUserProfile(data, userId) {
+      return data.userId == userId &&
+             data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 120 &&
+             isOptionalString(data, 'email', 254) &&
+             isOptionalBool(data, 'emailVerified') &&
+             isOptionalInt(data, 'cloudUsedBytes', 0, 1000000000000) &&
+             isOptionalInt(data, 'photoCount', 0, 1000000) &&
+             isOptionalInt(data, 'videoCount', 0, 1000000) &&
+             isOptionalInt(data, 'fileCount', 0, 1000000) &&
+             isOptionalBool(data, 'recoveryConfigured') &&
+             isValidTimestamp(data.createdAt) &&
+             (!('updatedAt' in data) || isValidTimestamp(data.updatedAt));
+    }
+
+    function isValidVaultFolder(data, userId) {
+      return data.userId == userId &&
+             data.name is string && data.name.size() >= 1 && data.name.size() <= 80 &&
+             data.category in ['ALL', 'PHOTO', 'VIDEO', 'DOCUMENT'] &&
+             isOptionalString(data, 'colorHex', 16) &&
+             isValidTimestamp(data.createdAt) &&
+             (!('updatedAt' in data) || isValidTimestamp(data.updatedAt));
+    }
+
+    function isValidVaultFile(data, userId) {
+      return data.userId == userId &&
+             data.name is string && data.name.size() >= 1 && data.name.size() <= 255 &&
+             data.mediaType in ['PHOTO', 'VIDEO', 'DOCUMENT'] &&
+             data.mimeType is string && data.mimeType.size() >= 1 && data.mimeType.size() <= 128 &&
+             data.sizeBytes is int && data.sizeBytes >= 0 && data.sizeBytes <= 50000000000 &&
+             isOptionalInt(data, 'durationMs', 0, 864000000) &&
+             isOptionalString(data, 'folderId', 128) &&
+             data.sha256Hex is string && data.sha256Hex.size() >= 16 && data.sha256Hex.size() <= 128 &&
+             isOptionalString(data, 'encryptedDekBase64', 1024) &&
+             isOptionalInt(data, 'chunkCount', 0, 100000) &&
+             (!('storageBackend' in data) || data.storageBackend in ['LOCAL_ONLY', 'FIRESTORE_CHUNKS', 'CLOUD_STORAGE']) &&
+             isOptionalString(data, 'cloudStoragePath', 512) &&
+             isValidTimestamp(data.createdAt) &&
+             (!('updatedAt' in data) || isValidTimestamp(data.updatedAt));
+    }
+
+    function isValidVaultBackup(data, userId) {
+      return data.userId == userId &&
+             data.label is string && data.label.size() >= 1 && data.label.size() <= 120 &&
+             (!('fileIds' in data) || (data.fileIds is list && data.fileIds.size() <= 500 && (data.fileIds.size() == 0 || data.fileIds[0] is string))) &&
+             data.totalBytes is int && data.totalBytes >= 0 && data.totalBytes <= 1000000000000 &&
+             data.itemCount is int && data.itemCount >= 0 && data.itemCount <= 1000000 &&
+             data.status in ['COMPLETED', 'PARTIAL', 'FAILED'] &&
+             isValidTimestamp(data.createdAt) &&
+             (!('updatedAt' in data) || isValidTimestamp(data.updatedAt));
+    }
+
+    function isValidVaultChunk(data, userId) {
+      return data.userId == userId &&
+             data.fileId is string && isValidId(data.fileId) &&
+             data.chunkIndex is int && data.chunkIndex >= 0 && data.chunkIndex <= 1000 &&
+             data.totalChunks is int && data.totalChunks >= 1 && data.totalChunks <= 1000 &&
+             data.ciphertextBase64 is string && data.ciphertextBase64.size() >= 1 && data.ciphertextBase64.size() <= 900000 &&
+             isValidTimestamp(data.createdAt);
+    }
+
+    function isValidUserRecovery(data, userId) {
+      return data.userId == userId &&
+             data.wrappedMasterKeyBase64 is string && data.wrappedMasterKeyBase64.size() >= 16 && data.wrappedMasterKeyBase64.size() <= 1024 &&
+             data.saltBase64 is string && data.saltBase64.size() >= 8 && data.saltBase64.size() <= 256 &&
+             data.ivBase64 is string && data.ivBase64.size() >= 8 && data.ivBase64.size() <= 128 &&
+             data.iterations is int && data.iterations >= 10000 && data.iterations <= 1000000 &&
+             isOptionalString(data, 'kdfAlgorithm', 64) &&
+             isValidTimestamp(data.createdAt) &&
+             (!('updatedAt' in data) || isValidTimestamp(data.updatedAt));
+    }
+
+    // --- User-Scoped Private Vault Collections ---
+    match /users/{userId} {
+      // No direct fields required on root user doc; restrict to owner
+      allow get: if isOwner(userId) && isValidId(userId);
+      allow list: if false;
+      allow write: if false;
+
+      match /profile/{profileId} {
+        allow get: if isOwner(userId) && isValidId(profileId);
+        allow list: if isOwner(userId);
+        allow create: if isOwner(userId) &&
+                         isValidId(profileId) &&
+                         incoming().keys().hasAll(['userId', 'displayName', 'createdAt']) &&
+                         incoming().keys().hasOnly(['userId', 'displayName', 'email', 'emailVerified', 'cloudUsedBytes', 'photoCount', 'videoCount', 'fileCount', 'recoveryConfigured', 'createdAt', 'updatedAt']) &&
+                         isValidUserProfile(incoming(), userId);
+        allow update: if isOwner(userId) &&
+                         isValidId(profileId) &&
+                         isValidUserProfile(incoming(), userId) &&
+                         incoming().userId == existing().userId &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'email', 'emailVerified', 'cloudUsedBytes', 'photoCount', 'videoCount', 'fileCount', 'recoveryConfigured', 'updatedAt']);
+        allow delete: if isOwner(userId) && isValidId(profileId);
+      }
+
+      match /folders/{folderId} {
+        allow get: if isOwner(userId) && isValidId(folderId);
+        allow list: if isOwner(userId);
+        allow create: if isOwner(userId) &&
+                         isValidId(folderId) &&
+                         incoming().keys().hasAll(['userId', 'name', 'category', 'createdAt']) &&
+                         incoming().keys().hasOnly(['userId', 'name', 'category', 'colorHex', 'createdAt', 'updatedAt']) &&
+                         isValidVaultFolder(incoming(), userId);
+        allow update: if isOwner(userId) &&
+                         isValidId(folderId) &&
+                         isValidVaultFolder(incoming(), userId) &&
+                         incoming().userId == existing().userId &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['name', 'category', 'colorHex', 'updatedAt']);
+        allow delete: if isOwner(userId) && isValidId(folderId);
+      }
+
+      match /files/{fileId} {
+        allow get: if isOwner(userId) && isValidId(fileId);
+        allow list: if isOwner(userId);
+        allow create: if isOwner(userId) &&
+                         isValidId(fileId) &&
+                         incoming().keys().hasAll(['userId', 'name', 'mediaType', 'mimeType', 'sizeBytes', 'sha256Hex', 'createdAt']) &&
+                         incoming().keys().hasOnly(['userId', 'name', 'mediaType', 'mimeType', 'sizeBytes', 'durationMs', 'folderId', 'sha256Hex', 'encryptedDekBase64', 'chunkCount', 'storageBackend', 'cloudStoragePath', 'createdAt', 'updatedAt']) &&
+                         isValidVaultFile(incoming(), userId);
+        allow update: if isOwner(userId) &&
+                         isValidId(fileId) &&
+                         isValidVaultFile(incoming(), userId) &&
+                         incoming().userId == existing().userId &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().sha256Hex == existing().sha256Hex &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['name', 'folderId', 'encryptedDekBase64', 'chunkCount', 'storageBackend', 'cloudStoragePath', 'updatedAt']);
+        allow delete: if isOwner(userId) && isValidId(fileId);
+      }
+
+      match /backups/{backupId} {
+        allow get: if isOwner(userId) && isValidId(backupId);
+        allow list: if isOwner(userId);
+        allow create: if isOwner(userId) &&
+                         isValidId(backupId) &&
+                         incoming().keys().hasAll(['userId', 'label', 'totalBytes', 'itemCount', 'status', 'createdAt']) &&
+                         incoming().keys().hasOnly(['userId', 'label', 'fileIds', 'totalBytes', 'itemCount', 'status', 'createdAt', 'updatedAt']) &&
+                         isValidVaultBackup(incoming(), userId);
+        allow update: if isOwner(userId) &&
+                         isValidId(backupId) &&
+                         isValidVaultBackup(incoming(), userId) &&
+                         incoming().userId == existing().userId &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['label', 'status', 'updatedAt']);
+        allow delete: if isOwner(userId) && isValidId(backupId);
+      }
+
+      match /vault_chunks/{chunkId} {
+        allow get: if isOwner(userId) && isValidId(chunkId);
+        allow list: if isOwner(userId);
+        allow create: if isOwner(userId) &&
+                         isValidId(chunkId) &&
+                         incoming().keys().hasAll(['userId', 'fileId', 'chunkIndex', 'totalChunks', 'ciphertextBase64', 'createdAt']) &&
+                         incoming().keys().hasOnly(['userId', 'fileId', 'chunkIndex', 'totalChunks', 'ciphertextBase64', 'createdAt']) &&
+                         isValidVaultChunk(incoming(), userId);
+        allow update: if false; // Ciphertext chunks are immutable; delete & re-upload to replace
+        allow delete: if isOwner(userId) && isValidId(chunkId);
+      }
+
+      match /recovery/{docId} {
+        allow get: if isOwner(userId) && isValidId(docId);
+        allow list: if isOwner(userId);
+        allow create: if isOwner(userId) &&
+                         isValidId(docId) &&
+                         incoming().keys().hasAll(['userId', 'wrappedMasterKeyBase64', 'saltBase64', 'ivBase64', 'iterations', 'createdAt']) &&
+                         incoming().keys().hasOnly(['userId', 'wrappedMasterKeyBase64', 'saltBase64', 'ivBase64', 'iterations', 'kdfAlgorithm', 'createdAt', 'updatedAt']) &&
+                         isValidUserRecovery(incoming(), userId);
+        allow update: if isOwner(userId) &&
+                         isValidId(docId) &&
+                         isValidUserRecovery(incoming(), userId) &&
+                         incoming().userId == existing().userId &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['wrappedMasterKeyBase64', 'saltBase64', 'ivBase64', 'iterations', 'kdfAlgorithm', 'updatedAt']);
+        allow delete: if isOwner(userId) && isValidId(docId);
+      }
+    }
+  }
+}

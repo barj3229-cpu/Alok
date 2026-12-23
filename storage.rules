@@ -1,0 +1,45 @@
+rules_version = '2';
+
+// Firebase Cloud Storage Security Rules for VaultX
+// Deploy these rules after enabling Firebase Storage in the Firebase Console:
+//   firebase deploy --only storage
+service firebase.storage {
+  match /b/{bucket}/o {
+
+    // Global default deny
+    match /{allPaths=**} {
+      allow read, write: if false;
+    }
+
+    function isOwner(userId) {
+      return request.auth != null && request.auth.uid == userId;
+    }
+
+    function isValidObjectName(name) {
+      return name.matches('^[a-zA-Z0-9_\\-\\.]{1,128}$');
+    }
+
+    // Encrypted user media and documents (ciphertext only, max 250 MB per object)
+    match /users/{userId}/files/{fileId} {
+      allow read: if isOwner(userId) && isValidObjectName(fileId);
+      allow create, update: if isOwner(userId)
+                            && isValidObjectName(fileId)
+                            && request.resource.size > 0
+                            && request.resource.size <= 250 * 1024 * 1024
+                            && request.resource.contentType == 'application/octet-stream'
+                            && request.resource.metadata.encrypted == 'AES-256-GCM';
+      allow delete: if isOwner(userId) && isValidObjectName(fileId);
+    }
+
+    // Encrypted backup archives (max 500 MB per snapshot)
+    match /users/{userId}/backups/{backupId} {
+      allow read: if isOwner(userId) && isValidObjectName(backupId);
+      allow create, update: if isOwner(userId)
+                            && isValidObjectName(backupId)
+                            && request.resource.size > 0
+                            && request.resource.size <= 500 * 1024 * 1024
+                            && request.resource.contentType == 'application/octet-stream';
+      allow delete: if isOwner(userId) && isValidObjectName(backupId);
+    }
+  }
+}

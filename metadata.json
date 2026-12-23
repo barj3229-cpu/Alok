@@ -1,0 +1,6 @@
+{
+  "name": "VaultX",
+  "description": "Private encrypted digital vault for photos, videos, and files",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
